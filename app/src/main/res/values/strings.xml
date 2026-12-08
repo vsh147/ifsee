@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ifsee</string>
-    <string name="accessibility_description">Сервис Ifsee по настроенным правилам обнаруживает нужные элементы на экране и сохраняет скриншот в галерею. Другие действия не выполняются.</string>
+    <string name="accessibility_description">Сервис Ifsee по настроенным правилам обнаруживает нужные элементы на экране, сохраняет скриншот в галерею и записывает срабатывания и структуру элементов в локальный лог. Другие действия не выполняются.</string>
 
     <string name="service_enabled">Сервис включён</string>
     <string name="service_disabled">Сервис выключен</string>
     <string name="open_settings">Открыть настройки спец. возможностей</string>
     <string name="open_gallery">Открыть галерею</string>
+    <string name="share_log">Поделиться логом</string>
+    <string name="share_log_chooser">Поделиться логом</string>
+    <string name="share_log_empty">Лог пока пуст</string>
     <string name="add_rule">Добавить правило</string>
     <string name="hint">Правила применяются сразу после сохранения, перезапуск сервиса не требуется.</string>
 

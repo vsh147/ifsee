@@ -26,7 +26,6 @@ import kotlinx.coroutines.launch
 
 class DumpService : AccessibilityService() {
 
-    private data class NodeData(val text: String, val description: String, val viewId: String)
     private data class CompiledMatcher(val matcher: Matcher, val regex: Regex?)
     private data class CachedRule(val rule: Rule, val matchers: List<CompiledMatcher>)
 
@@ -34,6 +33,7 @@ class DumpService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val handler = Handler(Looper.getMainLooper())
     private val writer by lazy { ScreenshotWriter.get(this) }
+    private val logWriter by lazy { EventLogWriter.get(this) }
     private val actionExecutors: List<ActionExecutor> by lazy {
         listOf(ScreenshotActionExecutor { requestScreenshot() })
     }
@@ -53,6 +53,7 @@ class DumpService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        Log.i(TAG, "Service connected")
         scope.launch {
             repository.rulesFlow.collect { loaded ->
                 cachedRules = loaded.map { rule ->
@@ -61,6 +62,7 @@ class DumpService : AccessibilityService() {
                     })
                 }
                 rules = loaded
+                Log.i(TAG, "Rules loaded: ${loaded.size}")
             }
         }
     }
@@ -73,16 +75,33 @@ class DumpService : AccessibilityService() {
             }
             if (applicable.isEmpty()) return
 
-            val nodes = collectNodes()
-            if (nodes.isEmpty()) return
+            val roots = collectNodes()
+            if (roots.isEmpty()) {
+                Log.w(TAG, "No nodes collected for $packageName")
+                return
+            }
+            val nodes = flattenNodes(roots)
 
             val now = SystemClock.elapsedRealtime()
             for (cached in applicable) {
-                if (!matches(cached, nodes)) continue
+                val matched = findMatches(cached, nodes)
+                if (!isMatched(cached, matched)) {
+                    Log.d(TAG, "Rule '${cached.rule.name}' not matched on $packageName (${nodes.size} nodes)")
+                    continue
+                }
 
                 val last = lastFired[cached.rule.id]
-                if (last != null && now - last < cached.rule.cooldownMs) continue
+                if (last != null && now - last < cached.rule.cooldownMs) {
+                    Log.d(TAG, "Rule '${cached.rule.name}' matched but cooldown")
+                    continue
+                }
                 lastFired[cached.rule.id] = now
+                Log.i(TAG, "Rule '${cached.rule.name}' matched, logging ${nodes.size} nodes")
+
+                logWriter.enqueue(
+                    ruleName = cached.rule.name,
+                    roots = roots
+                )
 
                 val actions = cached.rule.actions
                 handler.postDelayed({
@@ -96,8 +115,7 @@ class DumpService : AccessibilityService() {
         }
     }
 
-    private fun collectNodes(): List<NodeData> {
-        val nodes = mutableListOf<NodeData>()
+    private fun collectNodes(): List<LogNode> {
         val roots = try {
             windows.orEmpty().mapNotNull { window ->
                 try {
@@ -112,30 +130,31 @@ class DumpService : AccessibilityService() {
             emptyList()
         }
         val effective = if (roots.isEmpty()) listOfNotNull(rootInActiveWindow) else roots
-        for (root in effective) {
+        return effective.mapNotNull { root ->
             try {
-                scan(root, 0, nodes)
+                readNode(root, 0)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to scan window", e)
+                null
             }
         }
-        return nodes
     }
 
-    private fun scan(node: AccessibilityNodeInfo, depth: Int, nodes: MutableList<NodeData>) {
-        if (depth > MAX_DEPTH) return
+    private fun readNode(node: AccessibilityNodeInfo, depth: Int): LogNode? {
+        if (depth > MAX_DEPTH) return null
 
+        val className: String
+        val text: String
+        val description: String
+        val viewId: String
         try {
-            nodes.add(
-                NodeData(
-                    text = node.text?.toString().orEmpty(),
-                    description = node.contentDescription?.toString().orEmpty(),
-                    viewId = node.viewIdResourceName.orEmpty()
-                )
-            )
+            className = node.className?.toString().orEmpty()
+            text = node.text?.toString().orEmpty()
+            description = node.contentDescription?.toString().orEmpty()
+            viewId = node.viewIdResourceName.orEmpty()
         } catch (e: Exception) {
             Log.w(TAG, "Failed to read node", e)
-            return
+            return null
         }
 
         val childCount = try {
@@ -145,6 +164,7 @@ class DumpService : AccessibilityService() {
             0
         }
 
+        val children = ArrayList<LogNode>(childCount)
         for (index in 0 until childCount) {
             val child = try {
                 node.getChild(index)
@@ -154,27 +174,52 @@ class DumpService : AccessibilityService() {
             } ?: continue
 
             try {
-                scan(child, depth + 1, nodes)
+                readNode(child, depth + 1)?.let(children::add)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to scan child at $index", e)
             }
         }
+
+        return LogNode(
+            className = className,
+            text = text,
+            description = description,
+            viewId = viewId,
+            children = children
+        )
     }
 
-    private fun matches(cached: CachedRule, nodes: List<NodeData>): Boolean {
+    private fun flattenNodes(roots: List<LogNode>): List<LogNode> {
+        val result = ArrayList<LogNode>()
+        fun visit(node: LogNode) {
+            result.add(node)
+            for (child in node.children) visit(child)
+        }
+        roots.forEach(::visit)
+        return result
+    }
+
+    private fun findMatches(
+        cached: CachedRule,
+        nodes: List<LogNode>
+    ): List<Pair<CompiledMatcher, LogNode>> =
+        cached.matchers.mapNotNull { compiled ->
+            nodes.firstOrNull { node -> matches(compiled, node) }?.let { compiled to it }
+        }
+
+    private fun isMatched(
+        cached: CachedRule,
+        matches: List<Pair<CompiledMatcher, LogNode>>
+    ): Boolean {
         if (cached.matchers.isEmpty()) return false
-
-        val results = cached.matchers.map { compiled ->
-            nodes.any { node -> matches(compiled, node) }
-        }
         return if (cached.rule.matchMode == MatchMode.ALL) {
-            results.all { it }
+            matches.size == cached.matchers.size
         } else {
-            results.any { it }
+            matches.isNotEmpty()
         }
     }
 
-    private fun matches(compiled: CompiledMatcher, node: NodeData): Boolean {
+    private fun matches(compiled: CompiledMatcher, node: LogNode): Boolean {
         val value = when (compiled.matcher.field) {
             MatcherField.TEXT -> node.text
             MatcherField.DESCRIPTION -> node.description
