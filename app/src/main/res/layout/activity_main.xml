@@ -42,6 +42,13 @@
         android:text="@string/open_gallery" />
 
     <Button
+        android:id="@+id/openLogButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/open_log" />
+
+    <Button
         android:id="@+id/shareLogButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

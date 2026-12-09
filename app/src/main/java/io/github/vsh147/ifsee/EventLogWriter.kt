@@ -27,6 +27,24 @@ class EventLogWriter private constructor(context: Context) {
 
     fun getFile(): File = currentFile
 
+    fun clear() {
+        val task = executor.submit {
+            synchronized(lock) {
+                if (currentFile.exists() && !currentFile.delete()) {
+                    Log.w(TAG, "Failed to delete event log")
+                }
+                if (oldFile.exists() && !oldFile.delete()) {
+                    Log.w(TAG, "Failed to delete old event log")
+                }
+            }
+        }
+        try {
+            task.get()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to clear event log", e)
+        }
+    }
+
     fun enqueue(ruleName: String, roots: List<LogNode>) {
         val timestamp = timeFormat.format(Date())
         executor.execute {

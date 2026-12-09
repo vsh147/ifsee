@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ifsee</string>
     <string name="accessibility_description">Сервис Ifsee по настроенным правилам обнаруживает нужные элементы на экране, сохраняет скриншот в галерею и записывает срабатывания и структуру элементов в локальный лог. Другие действия не выполняются.</string>
@@ -10,6 +10,13 @@
     <string name="share_log">Поделиться логом</string>
     <string name="share_log_chooser">Поделиться логом</string>
     <string name="share_log_empty">Лог пока пуст</string>
+    <string name="open_log">Открыть лог</string>
+    <string name="log_title">Лог</string>
+    <string name="log_empty">Лог пуст</string>
+    <string name="refresh">Обновить</string>
+    <string name="clear_log">Очистить</string>
+    <string name="clear_log_title">Очистить лог?</string>
+    <string name="clear_log_message">Файл лога будет удалён.</string>
     <string name="add_rule">Добавить правило</string>
     <string name="hint">Правила применяются сразу после сохранения, перезапуск сервиса не требуется.</string>
 

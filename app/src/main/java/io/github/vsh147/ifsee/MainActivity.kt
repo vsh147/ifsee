@@ -5,10 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import io.github.vsh147.ifsee.databinding.ActivityMainBinding
 import io.github.vsh147.ifsee.model.Rule
@@ -60,7 +58,10 @@ class MainActivity : AppCompatActivity() {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(intent)
         }
-        binding.shareLogButton.setOnClickListener { shareLog() }
+        binding.openLogButton.setOnClickListener {
+            startActivity(Intent(this, LogActivity::class.java))
+        }
+        binding.shareLogButton.setOnClickListener { LogSharer.share(this, logWriter.getFile()) }
     }
 
     override fun onResume() {
@@ -78,22 +79,6 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.setText(
             if (isEnabled) R.string.service_enabled else R.string.service_disabled
         )
-    }
-
-    private fun shareLog() {
-        val file = logWriter.getFile()
-        if (!file.exists() || file.length() == 0L) {
-            Toast.makeText(this, R.string.share_log_empty, Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        startActivity(Intent.createChooser(intent, getString(R.string.share_log_chooser)))
     }
 
     private fun openRule(rule: Rule) {

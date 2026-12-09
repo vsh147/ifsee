@@ -40,6 +40,10 @@
             android:name=".AppPickerActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".LogActivity"
+            android:exported="false" />
+
         <service
             android:name=".DumpService"
             android:exported="true"
