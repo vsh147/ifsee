@@ -1,10 +1,11 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ifsee</string>
     <string name="accessibility_description">Сервис Ifsee по настроенным правилам обнаруживает нужные элементы на экране, сохраняет скриншот в галерею и записывает срабатывания и структуру элементов в локальный лог. Другие действия не выполняются.</string>
 
     <string name="service_enabled">Сервис включён</string>
     <string name="service_disabled">Сервис выключен</string>
+    <string name="service_not_running">Сервис включён в настройках, но сейчас не работает. Откройте спец. возможности и включите Ifsee заново.</string>
     <string name="open_settings">Открыть настройки спец. возможностей</string>
     <string name="open_gallery">Открыть галерею</string>
     <string name="share_log">Поделиться логом</string>

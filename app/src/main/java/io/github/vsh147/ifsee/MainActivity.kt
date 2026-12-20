@@ -1,10 +1,14 @@
 package io.github.vsh147.ifsee
 
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.View
+import android.view.accessibility.AccessibilityManager
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -75,10 +79,34 @@ class MainActivity : AppCompatActivity() {
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ).orEmpty()
         val component = ComponentName(this, DumpService::class.java).flattenToString()
-        val isEnabled = enabled.split(':').any { it.equals(component, ignoreCase = true) }
+        val isEnabledInSettings = enabled.split(':').any { it.equals(component, ignoreCase = true) }
+        val isRunning = isServiceRunning()
+
         binding.statusText.setText(
-            if (isEnabled) R.string.service_enabled else R.string.service_disabled
+            when {
+                !isEnabledInSettings -> R.string.service_disabled
+                isRunning -> R.string.service_enabled
+                else -> R.string.service_not_running
+            }
         )
+        binding.statusWarningText.visibility =
+            if (isEnabledInSettings && !isRunning) View.VISIBLE else View.GONE
+    }
+
+    private fun isServiceRunning(): Boolean {
+        val expected = ComponentName(this, DumpService::class.java)
+        val manager = getSystemService(AccessibilityManager::class.java) ?: return false
+        val running = try {
+            manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+        } catch (_: Exception) {
+            return false
+        }
+        return running.any { info ->
+            val id = info.id ?: return@any false
+            val service = ComponentName.unflattenFromString(id) ?: return@any false
+            service.packageName == expected.packageName &&
+                service.className == expected.className
+        }
     }
 
     private fun openRule(rule: Rule) {

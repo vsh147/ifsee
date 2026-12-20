@@ -12,6 +12,16 @@
         android:text="@string/service_disabled"
         android:textAppearance="@style/TextAppearance.AppCompat.Large" />
 
+    <TextView
+        android:id="@+id/statusWarningText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/service_not_running"
+        android:textAppearance="@style/TextAppearance.AppCompat.Body1"
+        android:textColor="#B00020"
+        android:visibility="gone" />
+
     <Button
         android:id="@+id/openSettingsButton"
         android:layout_width="match_parent"
