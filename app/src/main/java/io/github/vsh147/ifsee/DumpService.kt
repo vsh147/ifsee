@@ -1,4 +1,4 @@
-package io.github.vsh147.ifsee
+﻿package io.github.vsh147.ifsee
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityService.ScreenshotResult
@@ -18,11 +18,14 @@ import io.github.vsh147.ifsee.model.Matcher
 import io.github.vsh147.ifsee.model.MatcherField
 import io.github.vsh147.ifsee.model.Rule
 import io.github.vsh147.ifsee.model.RuleValidator
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DumpService : AccessibilityService() {
 
@@ -30,7 +33,9 @@ class DumpService : AccessibilityService() {
     private data class CachedRule(val rule: Rule, val matchers: List<CompiledMatcher>)
 
     private lateinit var repository: RulesRepository
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, t ->
+        Log.e(TAG, "Rules collection failed", t)
+    })
     private val handler = Handler(Looper.getMainLooper())
     private val writer by lazy { ScreenshotWriter.get(this) }
     private val logWriter by lazy { EventLogWriter.get(this) }
@@ -38,6 +43,8 @@ class DumpService : AccessibilityService() {
         listOf(ScreenshotActionExecutor { requestScreenshot() })
     }
     private val lastFired = mutableMapOf<String, Long>()
+    private val scanExecutor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, THREAD_NAME) }
+    private val scanInProgress = AtomicBoolean(false)
 
     @Volatile
     var rules: List<Rule> = emptyList()
@@ -55,63 +62,91 @@ class DumpService : AccessibilityService() {
         super.onServiceConnected()
         Log.i(TAG, "Service connected")
         scope.launch {
-            repository.rulesFlow.collect { loaded ->
-                cachedRules = loaded.map { rule ->
-                    CachedRule(rule, rule.matchers.map { matcher ->
-                        CompiledMatcher(matcher, RuleValidator.compile(matcher))
-                    })
+            try {
+                repository.rulesFlow.collect { loaded ->
+                    cachedRules = loaded.map { rule ->
+                        CachedRule(rule, rule.matchers.map { matcher ->
+                            CompiledMatcher(matcher, RuleValidator.compile(matcher))
+                        })
+                    }
+                    rules = loaded
+                    Log.i(TAG, "Rules loaded: ${loaded.size}")
                 }
-                rules = loaded
-                Log.i(TAG, "Rules loaded: ${loaded.size}")
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to collect rules", t)
             }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        try {
-            val packageName = event.packageName?.toString() ?: return
-            val applicable = cachedRules.filter { cached ->
-                cached.rule.enabled && cached.rule.packageName == packageName
+        val packageName = event.packageName?.toString() ?: return
+        val applicable = cachedRules.filter { cached ->
+            cached.rule.enabled && cached.rule.packageName == packageName
+        }
+        if (applicable.isEmpty()) return
+        if (!scanInProgress.compareAndSet(false, true)) return
+
+        scanExecutor.execute {
+            try {
+                processPackage(packageName)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to process accessibility event", t)
+            } finally {
+                scanInProgress.set(false)
             }
-            if (applicable.isEmpty()) return
+        }
+    }
 
-            val roots = collectNodes()
-            if (roots.isEmpty()) {
-                Log.w(TAG, "No nodes collected for $packageName")
-                return
+    private fun processPackage(packageName: String) {
+        val applicable = cachedRules.filter { cached ->
+            cached.rule.enabled && cached.rule.packageName == packageName
+        }
+        if (applicable.isEmpty()) return
+
+        val roots = collectNodes()
+        if (roots.isEmpty()) {
+            Log.w(TAG, "No nodes collected for $packageName")
+            return
+        }
+        val nodes = flattenNodes(roots)
+
+        val now = SystemClock.elapsedRealtime()
+        for (cached in applicable) {
+            val matched = findMatches(cached, nodes)
+            if (!isMatched(cached, matched)) {
+                Log.d(TAG, "Rule '${cached.rule.name}' not matched on $packageName (${nodes.size} nodes)")
+                continue
             }
-            val nodes = flattenNodes(roots)
 
-            val now = SystemClock.elapsedRealtime()
-            for (cached in applicable) {
-                val matched = findMatches(cached, nodes)
-                if (!isMatched(cached, matched)) {
-                    Log.d(TAG, "Rule '${cached.rule.name}' not matched on $packageName (${nodes.size} nodes)")
-                    continue
-                }
+            val last = lastFired[cached.rule.id]
+            if (last != null && now - last < cached.rule.cooldownMs) {
+                Log.d(TAG, "Rule '${cached.rule.name}' matched but cooldown")
+                continue
+            }
+            lastFired[cached.rule.id] = now
+            Log.i(TAG, "Rule '${cached.rule.name}' matched, logging ${nodes.size} nodes")
 
-                val last = lastFired[cached.rule.id]
-                if (last != null && now - last < cached.rule.cooldownMs) {
-                    Log.d(TAG, "Rule '${cached.rule.name}' matched but cooldown")
-                    continue
-                }
-                lastFired[cached.rule.id] = now
-                Log.i(TAG, "Rule '${cached.rule.name}' matched, logging ${nodes.size} nodes")
+            logWriter.enqueue(
+                ruleName = cached.rule.name,
+                roots = roots
+            )
 
-                logWriter.enqueue(
-                    ruleName = cached.rule.name,
-                    roots = roots
-                )
-
-                val actions = cached.rule.actions
-                handler.postDelayed({
+            val actions = cached.rule.actions
+            val delayMs = cached.rule.delayMs.coerceAtLeast(0L)
+            val actionRunnable = Runnable {
+                try {
                     actionExecutors.forEach { executor ->
                         actions.forEach { action -> executor.execute(action) }
                     }
-                }, cached.rule.delayMs.coerceAtLeast(0L))
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to execute actions for '${cached.rule.name}'", t)
+                }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to handle accessibility event", e)
+            if (delayMs == 0L) {
+                handler.post(actionRunnable)
+            } else {
+                handler.postDelayed(actionRunnable, delayMs)
+            }
         }
     }
 
@@ -130,9 +165,10 @@ class DumpService : AccessibilityService() {
             emptyList()
         }
         val effective = if (roots.isEmpty()) listOfNotNull(rootInActiveWindow) else roots
+        val budget = IntArray(1) { MAX_NODES }
         return effective.mapNotNull { root ->
             try {
-                readNode(root, 0)
+                readNode(root, 0, budget)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to scan window", e)
                 null
@@ -140,8 +176,9 @@ class DumpService : AccessibilityService() {
         }
     }
 
-    private fun readNode(node: AccessibilityNodeInfo, depth: Int): LogNode? {
-        if (depth > MAX_DEPTH) return null
+    private fun readNode(node: AccessibilityNodeInfo, depth: Int, budget: IntArray): LogNode? {
+        if (depth > MAX_DEPTH || budget[0] <= 0) return null
+        budget[0]--
 
         val className: String
         val text: String
@@ -166,6 +203,7 @@ class DumpService : AccessibilityService() {
 
         val children = ArrayList<LogNode>(childCount)
         for (index in 0 until childCount) {
+            if (budget[0] <= 0) break
             val child = try {
                 node.getChild(index)
             } catch (e: Exception) {
@@ -174,7 +212,7 @@ class DumpService : AccessibilityService() {
             } ?: continue
 
             try {
-                readNode(child, depth + 1)?.let(children::add)
+                readNode(child, depth + 1, budget)?.let(children::add)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to scan child at $index", e)
             }
@@ -246,12 +284,21 @@ class DumpService : AccessibilityService() {
             var copy: Bitmap? = null
             try {
                 val hardwareBitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
-                copy = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
-                hardwareBitmap?.recycle()
-                if (copy == null) Log.w(TAG, "Failed to copy screenshot hardware buffer")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to copy screenshot hardware buffer", e)
+                try {
+                    copy = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                } finally {
+                    hardwareBitmap?.recycle()
+                }
+                if (copy == null) {
+                    Log.w(TAG, "Failed to copy screenshot hardware buffer")
+                } else {
+                    writer.enqueue(copy)
+                    copy = null
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to process screenshot", t)
             } finally {
+                copy?.recycle()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     try {
                         result.hardwareBuffer.close()
@@ -260,7 +307,6 @@ class DumpService : AccessibilityService() {
                     }
                 }
             }
-            if (copy != null) writer.enqueue(copy)
         }
 
         override fun onFailure(errorCode: Int) {
@@ -278,12 +324,15 @@ class DumpService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        scanExecutor.shutdownNow()
         scope.cancel()
         super.onDestroy()
     }
 
     private companion object {
         const val TAG = "RuleService"
+        const val THREAD_NAME = "rule-scan"
         const val MAX_DEPTH = 40
+        const val MAX_NODES = 2000
     }
 }

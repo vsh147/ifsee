@@ -1,4 +1,4 @@
-package io.github.vsh147.ifsee
+﻿package io.github.vsh147.ifsee
 
 import android.content.ContentValues
 import android.content.Context
@@ -48,8 +48,8 @@ class ScreenshotWriter private constructor(context: Context) {
                     }
                     appContext.contentResolver.update(uri, published, null, null)
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to save screenshot", e)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to save screenshot", t)
             } finally {
                 try {
                     bitmap.recycle()
